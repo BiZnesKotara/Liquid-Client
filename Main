@@ -2070,7 +2070,7 @@ AddToggle(espSettings, "Show Lines", false, function(enabled)
 	espShowLines = enabled
 end)
 --==================================================
--- MINIMAP (HUD)
+-- MINIMAP (HUD) — стиль Keybinds
 --==================================================
 
 local minimapEnabled = false
@@ -2083,8 +2083,8 @@ Minimap.Name = "Minimap"
 Minimap.AnchorPoint = Vector2.new(0.5, 0.5)
 Minimap.Position = minimapPos
 Minimap.Size = UDim2.fromOffset(minimapSize, minimapSize)
-Minimap.BackgroundColor3 = Color3.fromRGB(18, 18, 22)
-Minimap.BackgroundTransparency = 0.15
+Minimap.BackgroundColor3 = Colors.Window
+Minimap.BackgroundTransparency = 0.3
 Minimap.BorderSizePixel = 0
 Minimap.ClipsDescendants = true
 Minimap.Visible = minimapEnabled
@@ -2093,23 +2093,25 @@ Minimap.Parent = Screen
 Corner(Minimap, minimapSize / 2)
 
 local MinimapStroke = Instance.new("UIStroke")
-MinimapStroke.Thickness = 2
-MinimapStroke.Color = Color3.fromRGB(170, 220, 90)
+MinimapStroke.Thickness = 1
+MinimapStroke.Transparency = 0.45
+MinimapStroke.Color = Config.Accent
 MinimapStroke.Parent = Minimap
 
+-- перекрестие в цветах текста/мута
 local crossH = Instance.new("Frame")
 crossH.Size = UDim2.new(1, -16, 0, 1)
 crossH.Position = UDim2.new(0, 8, 0.5, 0)
-crossH.BackgroundColor3 = Color3.fromRGB(80, 80, 90)
-crossH.BackgroundTransparency = 0.5
+crossH.BackgroundColor3 = Colors.Muted
+crossH.BackgroundTransparency = 0.7
 crossH.BorderSizePixel = 0
 crossH.Parent = Minimap
 
 local crossV = Instance.new("Frame")
 crossV.Size = UDim2.new(0, 1, 1, -16)
 crossV.Position = UDim2.new(0.5, 0, 0, 8)
-crossV.BackgroundColor3 = Color3.fromRGB(80, 80, 90)
-crossV.BackgroundTransparency = 0.5
+crossV.BackgroundColor3 = Colors.Muted
+crossV.BackgroundTransparency = 0.7
 crossV.BorderSizePixel = 0
 crossV.Parent = Minimap
 
@@ -2118,11 +2120,12 @@ MinimapDots.Size = UDim2.fromScale(1, 1)
 MinimapDots.BackgroundTransparency = 1
 MinimapDots.Parent = Minimap
 
+-- центральная точка (ты) — белая
 local centerDot = Instance.new("Frame")
 centerDot.Size = UDim2.fromOffset(6, 6)
 centerDot.AnchorPoint = Vector2.new(0.5, 0.5)
 centerDot.Position = UDim2.fromScale(0.5, 0.5)
-centerDot.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+centerDot.BackgroundColor3 = Colors.White
 centerDot.BorderSizePixel = 0
 centerDot.Parent = Minimap
 Corner(centerDot, 3)
@@ -2134,7 +2137,7 @@ local function getDot(index)
 		dot = Instance.new("Frame")
 		dot.Size = UDim2.fromOffset(6, 6)
 		dot.AnchorPoint = Vector2.new(0.5, 0.5)
-		dot.BackgroundColor3 = Color3.fromRGB(160, 255, 70)
+		dot.BackgroundColor3 = Config.Accent
 		dot.BorderSizePixel = 0
 		dot.Visible = false
 		dot.Parent = MinimapDots
@@ -2175,6 +2178,21 @@ UIS.InputEnded:Connect(function(input)
 	end
 end)
 
+-- акцент-регистр для миникарты
+RegisterAccent(MinimapStroke, "Color", false)
+RegisterAccent(Minimap, "BackgroundColor3", false, function()
+	return true
+end)
+
+-- обновляем цвет точек и центральной при смене акцента
+local function refreshMinimapColors()
+	centerDot.BackgroundColor3 = Colors.White
+	for _, dot in ipairs(dotPool) do
+		dot.BackgroundColor3 = Config.Accent
+	end
+	MinimapStroke.Color = Config.Accent
+end
+
 RunService.RenderStepped:Connect(function()
 	Minimap.Visible = minimapEnabled
 	Minimap.Position = minimapPos
@@ -2184,6 +2202,8 @@ RunService.RenderStepped:Connect(function()
 	if corner then
 		corner.CornerRadius = UDim.new(0, minimapSize / 2)
 	end
+
+	refreshMinimapColors()
 
 	local cam = workspace.CurrentCamera
 	local ch = Player.Character
@@ -2246,17 +2266,6 @@ end)
 AddSlider(minimapSettings, "Range", 30, 400, minimapRange, "m", function(value)
 	minimapRange = value
 end)
-
-local keybindsBlock = AddBlock("HUD", 2, "KEYBINDS")
-
-local keybindsSettings = AddToggle(keybindsBlock, "Keybinds HUD", true, function(enabled)
-	KeybindsPanel.Visible = enabled
-end, true)
-
-AddSlider(keybindsSettings, "Keybinds size", 50, 200, 100, "%", function(value)
-	panelScale.Scale = value / 100
-end)
-
 --==================================================
 -- WATERMARK DRAG
 --==================================================
