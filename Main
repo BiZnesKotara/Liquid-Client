@@ -893,7 +893,6 @@ local panelTitle = Label(KeybindsPanel, "Keybinds", UDim2.new(1, 0, 0, 24), UDim
 panelTitle.TextXAlignment = Enum.TextXAlignment.Center
 RegisterAccent(panelTitle, "TextColor3", false)
 
--- один общий цикл на все бинды (оптимизация)
 local bindRows = {}
 
 local function AddKeybindRow(name, bind)
@@ -1267,7 +1266,7 @@ AddBindToggle(movement, "Noclip", false, function(enabled)
 end)
 
 --==================================================
--- AIR STUCK + BRING ALL UNANCHORED (Xeno-safe)
+-- AIR STUCK + BRING ALL UNANCHORED
 --==================================================
 
 local airStuck = false
@@ -1282,46 +1281,15 @@ local airStuckToggle = AddBindToggle(movement, "Air Stuck", false, function(enab
 end)
 
 local bringUA = false
-local bringUARadius = 50
-local bringUASpeed = 300
+local bringUARadius = 80
+local bringUASpeed = 400
 local bringUAParts = {}
 local bringUAConn = nil
 local bringUAAngle = 0
 local bringUACollisionSaved = {}
-local bringUAGroup = "LiquidBringNoCollide"
-local bringUAGroupReady = false
-local bringUAGroupOK = false
-
-local function ensureBringGroup()
-	if bringUAGroupReady then
-		return
-	end
-	bringUAGroupReady = true
-	local ok = pcall(function()
-		local physics = game:GetService("PhysicsService")
-		pcall(function()
-			physics:RegisterCollisionGroup(bringUAGroup)
-		end)
-		pcall(function()
-			physics:CreateCollisionGroup(bringUAGroup)
-		end)
-		pcall(function()
-			physics:CollisionGroupSetCollidable(bringUAGroup, "Default", false)
-		end)
-	end)
-	bringUAGroupOK = ok
-end
-
-local function setPartGroup(part, group)
-	if not bringUAGroupOK then
-		return
-	end
-	if part:IsA("BasePart") then
-		pcall(function()
-			part.CollisionGroup = group
-		end)
-	end
-end
+local bringUAMasslessSaved = {}
+local bringUAAnchoredSaved = {}
+local bringUAOriginalCFrame = {}
 
 local function stopBringUA()
 	bringUA = false
@@ -1333,13 +1301,8 @@ local function stopBringUA()
 	local ch = Player.Character
 	if ch then
 		for _, part in ipairs(ch:GetDescendants()) do
-			if part:IsA("BasePart") then
-				if bringUAGroupOK then
-					setPartGroup(part, "Default")
-				end
-				if bringUACollisionSaved[part] ~= nil then
-					part.CanCollide = bringUACollisionSaved[part]
-				end
+			if part:IsA("BasePart") and bringUACollisionSaved[part] ~= nil then
+				part.CanCollide = bringUACollisionSaved[part]
 			end
 		end
 	end
@@ -1347,15 +1310,25 @@ local function stopBringUA()
 
 	for _, part in ipairs(bringUAParts) do
 		if part and part.Parent then
-			if bringUAGroupOK then
-				setPartGroup(part, "Default")
-			end
 			pcall(function()
 				part.AssemblyLinearVelocity = Vector3.zero
 				part.AssemblyAngularVelocity = Vector3.zero
 			end)
+			if bringUAMasslessSaved[part] ~= nil then
+				pcall(function()
+					part.Massless = bringUAMasslessSaved[part]
+				end)
+			end
+			if bringUAAnchoredSaved[part] ~= nil then
+				pcall(function()
+					part.Anchored = bringUAAnchoredSaved[part]
+				end)
+			end
 		end
 	end
+	table.clear(bringUAMasslessSaved)
+	table.clear(bringUAAnchoredSaved)
+	table.clear(bringUAOriginalCFrame)
 	table.clear(bringUAParts)
 end
 
@@ -1365,7 +1338,6 @@ local function startBringUA()
 		return
 	end
 	bringUA = true
-	ensureBringGroup()
 
 	local ch = Player.Character
 	if not ch then
@@ -1376,7 +1348,6 @@ local function startBringUA()
 		if part:IsA("BasePart") then
 			bringUACollisionSaved[part] = part.CanCollide
 			part.CanCollide = false
-			setPartGroup(part, bringUAGroup)
 		end
 	end
 
@@ -1392,7 +1363,11 @@ local function startBringUA()
 				local dist = (part.Position - origin).Magnitude
 				if dist <= bringUARadius then
 					table.insert(bringUAParts, part)
-					setPartGroup(part, bringUAGroup)
+					bringUAMasslessSaved[part] = part.Massless
+					bringUAAnchoredSaved[part] = part.Anchored
+					bringUAOriginalCFrame[part] = part.CFrame
+					part.Massless = true
+					part.CanCollide = false
 				end
 			end
 		end
@@ -1417,7 +1392,6 @@ local function startBringUA()
 						bringUACollisionSaved[p] = p.CanCollide
 					end
 					p.CanCollide = false
-					setPartGroup(p, bringUAGroup)
 				end
 			end
 		end
@@ -1436,10 +1410,8 @@ local function startBringUA()
 				continue
 			end
 
-			setPartGroup(part, bringUAGroup)
-
 			local angle = bringUAAngle + (i / math.max(count, 1)) * math.pi * 2
-			local heightOffset = (i % 5) * 3
+			local heightOffset = (i % 7) * 2.5
 
 			local targetPos = center + Vector3.new(
 				math.cos(angle) * bringUARadius * 0.5,
@@ -1447,14 +1419,21 @@ local function startBringUA()
 				math.sin(angle) * bringUARadius * 0.5
 			)
 
-			local dir = targetPos - part.Position
-			if dir.Magnitude > 0.5 then
-				part.AssemblyLinearVelocity = dir.Unit * bringUASpeed
-			else
-				part.AssemblyLinearVelocity = Vector3.zero
+			local curPos = part.Position
+			local diff = targetPos - curPos
+			local dist = diff.Magnitude
+			if dist > 0.05 then
+				local catchUp = math.clamp(dist / 10, 1, 8)
+				local step = math.min(dist, bringUASpeed * dt * catchUp)
+				local newPos = curPos + diff.Unit * step
+
+				local cf = part.CFrame
+				part.CFrame = CFrame.new(newPos) * (cf - cf.Position)
 			end
 
-			part.AssemblyAngularVelocity = Vector3.new(0, 5, 0)
+			pcall(function()
+				part.AssemblyAngularVelocity = Vector3.new(0, 10, 0)
+			end)
 		end
 	end)
 end
@@ -1467,11 +1446,11 @@ local bringUASettings = AddBindToggle(movement, "Bring All UnAnchored", false, f
 	end
 end, true)
 
-AddSlider(bringUASettings, "Radius", 10, 200, bringUARadius, "", function(value)
+AddSlider(bringUASettings, "Radius", 10, 300, bringUARadius, "", function(value)
 	bringUARadius = value
 end)
 
-AddSlider(bringUASettings, "Speed", 50, 600, bringUASpeed, "", function(value)
+AddSlider(bringUASettings, "Speed", 50, 1000, bringUASpeed, "", function(value)
 	bringUASpeed = value
 end)
 
@@ -1492,7 +1471,6 @@ RunService.Stepped:Connect(function(_, dt)
 		end
 	end
 end)
-
 -- VISUALS
 local world = AddBlock("Visuals", 1, "WORLD")
 
@@ -1903,7 +1881,6 @@ local function updateESP(dt)
 		scanESPTargets()
 	end
 
-	-- удаляем устаревшие
 	for _, entry in pairs(espEntries) do
 		if not entry.Model or not entry.Model.Parent then
 			destroyESPEntry(entry)
@@ -2070,7 +2047,6 @@ local function refreshShapeButtons()
 	end
 end
 
--- Верхний ряд: выбор формы (Box / Character / Both)
 local shapeSelectHolder = Instance.new("Frame")
 shapeSelectHolder.Size = UDim2.new(1, 0, 0, 26)
 shapeSelectHolder.BackgroundTransparency = 1
@@ -2225,11 +2201,9 @@ UIS.InputEnded:Connect(function(input)
 	end
 end)
 
--- акцент-регистр для миникарты (перекрашивается только при смене Accent)
 RegisterAccent(MinimapStroke, "Color", false)
 RegisterAccent(Minimap, "BackgroundColor3", false)
 
--- кэш моделей для миникарты
 local minimapTargets = {}
 local minimapScanAccum = 0
 local MINIMAP_SCAN_INTERVAL = 0.5
@@ -2318,7 +2292,6 @@ local function updateMinimap(dt)
 	end
 end
 
--- единый RenderStepped для ESP и миникарты (один цикл вместо двух)
 RunService.RenderStepped:Connect(function(dt)
 	updateESP(dt)
 	updateMinimap(dt)
@@ -2330,7 +2303,7 @@ local minimapSettings = AddToggle(minimapBlock, "Minimap", false, function(enabl
 	minimapEnabled = enabled
 	Minimap.Visible = enabled
 	if enabled then
-		minimapScanAccum = MINIMAP_SCAN_INTERVAL -- заставим пересканировать сразу
+		minimapScanAccum = MINIMAP_SCAN_INTERVAL
 	end
 end, true)
 
