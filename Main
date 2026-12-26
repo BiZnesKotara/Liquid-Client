@@ -893,6 +893,9 @@ local panelTitle = Label(KeybindsPanel, "Keybinds", UDim2.new(1, 0, 0, 24), UDim
 panelTitle.TextXAlignment = Enum.TextXAlignment.Center
 RegisterAccent(panelTitle, "TextColor3", false)
 
+-- один общий цикл на все бинды (оптимизация)
+local bindRows = {}
+
 local function AddKeybindRow(name, bind)
 	local row = Label(KeybindsPanel, name, UDim2.new(1, 0, 0, 20), UDim2.new(), 12, Colors.Text)
 	row.LayoutOrder = NextOrder(KeybindsPanel)
@@ -901,14 +904,28 @@ local function AddKeybindRow(name, bind)
 	local keyText = Label(row, "", UDim2.fromScale(1, 1), UDim2.new(), 11, Colors.Muted, Enum.Font.GothamBold)
 	keyText.TextXAlignment = Enum.TextXAlignment.Right
 
-	RunService.RenderStepped:Connect(function()
-		row.Visible = bind.key ~= nil
-		if bind.key then
-			keyText.Text = "[" .. bind.key.Name .. "]"
-			row.TextColor3 = bind.toggle.Get() and Config.Accent or Colors.Text
-		end
-	end)
+	table.insert(bindRows, {
+		Row = row,
+		KeyText = keyText,
+		Bind = bind,
+	})
 end
+
+RunService.RenderStepped:Connect(function()
+	if #bindRows == 0 then
+		return
+	end
+	for _, item in ipairs(bindRows) do
+		local bind = item.Bind
+		if bind.key then
+			item.Row.Visible = true
+			item.KeyText.Text = "[" .. bind.key.Name .. "]"
+			item.Row.TextColor3 = bind.toggle.Get() and Config.Accent or Colors.Text
+		else
+			item.Row.Visible = false
+		end
+	end
+end)
 
 local panelDrag, panelStart, panelOrigin
 
@@ -1459,17 +1476,19 @@ AddSlider(bringUASettings, "Speed", 50, 600, bringUASpeed, "", function(value)
 end)
 
 RunService.Stepped:Connect(function(_, dt)
+	if not noclip or bringUA then
+		return
+	end
+
 	local character = Player.Character
 	if not character then
 		return
 	end
 
-	if noclip and not bringUA then
-		for _, part in ipairs(character:GetDescendants()) do
-			if part:IsA("BasePart") and part.CanCollide then
-				collided[part] = true
-				part.CanCollide = false
-			end
+	for _, part in ipairs(character:GetDescendants()) do
+		if part:IsA("BasePart") and part.CanCollide then
+			collided[part] = true
+			part.CanCollide = false
 		end
 	end
 end)
@@ -1708,7 +1727,11 @@ local function CreateTrail(root)
 end
 
 RunService.Heartbeat:Connect(function()
-	local root = trails and Player.Character and Player.Character:FindFirstChild("HumanoidRootPart")
+	if not trails then
+		return
+	end
+
+	local root = Player.Character and Player.Character:FindFirstChild("HumanoidRootPart")
 	if not root then
 		return
 	end
@@ -1741,7 +1764,7 @@ AddSwatches(trailSettings, "Trail color", palette, function(color)
 end)
 
 --==================================================
--- ESP (Visuals -> Player)
+-- ESP (Visuals -> Player) — с кэшем моделей
 --==================================================
 
 local espEnabled = false
@@ -1760,6 +1783,9 @@ espHolder.BackgroundTransparency = 1
 espHolder.Parent = Screen
 
 local espEntries = {}
+local espTargets = {}
+local espScanAccum = 0
+local ESP_SCAN_INTERVAL = 0.5
 
 local function makeESPEntry(model)
 	local box = Instance.new("Frame")
@@ -1842,7 +1868,42 @@ local function destroyESPEntry(entry)
 	if entry.Highlight then entry.Highlight:Destroy() end
 end
 
-local function updateESP()
+local function clearAllESP()
+	for model, entry in pairs(espEntries) do
+		destroyESPEntry(entry)
+		espEntries[model] = nil
+	end
+	table.clear(espTargets)
+end
+
+local function scanESPTargets()
+	table.clear(espTargets)
+	for _, model in ipairs(workspace:GetDescendants()) do
+		if model:IsA("Model") then
+			local hum = model:FindFirstChildOfClass("Humanoid")
+			local root = model:FindFirstChild("HumanoidRootPart") or model:FindFirstChild("Torso")
+			if hum and root and hum.Health > 0 then
+				table.insert(espTargets, model)
+			end
+		end
+	end
+end
+
+local function updateESP(dt)
+	if not espEnabled then
+		if next(espEntries) ~= nil then
+			clearAllESP()
+		end
+		return
+	end
+
+	espScanAccum += dt
+	if espScanAccum >= ESP_SCAN_INTERVAL then
+		espScanAccum = 0
+		scanESPTargets()
+	end
+
+	-- удаляем устаревшие
 	for _, entry in pairs(espEntries) do
 		if not entry.Model or not entry.Model.Parent then
 			destroyESPEntry(entry)
@@ -1850,19 +1911,11 @@ local function updateESP()
 		end
 	end
 
-	if not espEnabled then
-		for model, entry in pairs(espEntries) do
-			destroyESPEntry(entry)
-			espEntries[model] = nil
-		end
-		return
-	end
-
 	local cam = workspace.CurrentCamera
 	if not cam then return end
 
-	for _, model in ipairs(workspace:GetDescendants()) do
-		if model:IsA("Model") then
+	for _, model in ipairs(espTargets) do
+		if model.Parent then
 			local hum = model:FindFirstChildOfClass("Humanoid")
 			local root = model:FindFirstChild("HumanoidRootPart") or model:FindFirstChild("Torso")
 			if hum and root and hum.Health > 0 then
@@ -1950,15 +2003,10 @@ local function updateESP()
 	end
 end
 
-RunService.RenderStepped:Connect(updateESP)
-
 local espSettings = AddToggle(playerBlock, "ESP", false, function(enabled)
 	espEnabled = enabled
 	if not enabled then
-		for model, entry in pairs(espEntries) do
-			destroyESPEntry(entry)
-			espEntries[model] = nil
-		end
+		clearAllESP()
 	end
 end, true)
 
@@ -2069,8 +2117,9 @@ end)
 AddToggle(espSettings, "Show Lines", false, function(enabled)
 	espShowLines = enabled
 end)
+
 --==================================================
--- MINIMAP (HUD) — стиль Keybinds
+-- MINIMAP (HUD) — стиль Keybinds + кэш
 --==================================================
 
 local minimapEnabled = false
@@ -2098,7 +2147,6 @@ MinimapStroke.Transparency = 0.45
 MinimapStroke.Color = Config.Accent
 MinimapStroke.Parent = Minimap
 
--- перекрестие в цветах текста/мута
 local crossH = Instance.new("Frame")
 crossH.Size = UDim2.new(1, -16, 0, 1)
 crossH.Position = UDim2.new(0, 8, 0.5, 0)
@@ -2120,7 +2168,6 @@ MinimapDots.Size = UDim2.fromScale(1, 1)
 MinimapDots.BackgroundTransparency = 1
 MinimapDots.Parent = Minimap
 
--- центральная точка (ты) — белая
 local centerDot = Instance.new("Frame")
 centerDot.Size = UDim2.fromOffset(6, 6)
 centerDot.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -2178,23 +2225,37 @@ UIS.InputEnded:Connect(function(input)
 	end
 end)
 
--- акцент-регистр для миникарты
+-- акцент-регистр для миникарты (перекрашивается только при смене Accent)
 RegisterAccent(MinimapStroke, "Color", false)
-RegisterAccent(Minimap, "BackgroundColor3", false, function()
-	return true
-end)
+RegisterAccent(Minimap, "BackgroundColor3", false)
 
--- обновляем цвет точек и центральной при смене акцента
-local function refreshMinimapColors()
-	centerDot.BackgroundColor3 = Colors.White
-	for _, dot in ipairs(dotPool) do
-		dot.BackgroundColor3 = Config.Accent
+-- кэш моделей для миникарты
+local minimapTargets = {}
+local minimapScanAccum = 0
+local MINIMAP_SCAN_INTERVAL = 0.5
+
+local function scanMinimapTargets()
+	table.clear(minimapTargets)
+	for _, model in ipairs(workspace:GetDescendants()) do
+		if model:IsA("Model") then
+			local hum = model:FindFirstChildOfClass("Humanoid")
+			local r = model:FindFirstChild("HumanoidRootPart") or model:FindFirstChild("Torso")
+			if hum and r and hum.Health > 0 and model ~= Player.Character then
+				table.insert(minimapTargets, model)
+			end
+		end
 	end
-	MinimapStroke.Color = Config.Accent
 end
 
-RunService.RenderStepped:Connect(function()
-	Minimap.Visible = minimapEnabled
+local function updateMinimap(dt)
+	if not minimapEnabled then
+		if Minimap.Visible then
+			Minimap.Visible = false
+		end
+		return
+	end
+
+	Minimap.Visible = true
 	Minimap.Position = minimapPos
 	Minimap.Size = UDim2.fromOffset(minimapSize, minimapSize)
 
@@ -2203,7 +2264,11 @@ RunService.RenderStepped:Connect(function()
 		corner.CornerRadius = UDim.new(0, minimapSize / 2)
 	end
 
-	refreshMinimapColors()
+	minimapScanAccum += dt
+	if minimapScanAccum >= MINIMAP_SCAN_INTERVAL then
+		minimapScanAccum = 0
+		scanMinimapTargets()
+	end
 
 	local cam = workspace.CurrentCamera
 	local ch = Player.Character
@@ -2216,8 +2281,8 @@ RunService.RenderStepped:Connect(function()
 	local yaw = math.atan2(cam.CFrame.LookVector.X, cam.CFrame.LookVector.Z)
 
 	local index = 0
-	for _, model in ipairs(workspace:GetDescendants()) do
-		if model:IsA("Model") then
+	for _, model in ipairs(minimapTargets) do
+		if model.Parent then
 			local hum = model:FindFirstChildOfClass("Humanoid")
 			local r = model:FindFirstChild("HumanoidRootPart") or model:FindFirstChild("Torso")
 			if hum and r and hum.Health > 0 and model ~= ch then
@@ -2227,6 +2292,7 @@ RunService.RenderStepped:Connect(function()
 					index += 1
 					local dot = getDot(index)
 					dot.Visible = true
+					dot.BackgroundColor3 = Config.Accent
 
 					local dx = rel.X
 					local dz = rel.Z
@@ -2250,6 +2316,12 @@ RunService.RenderStepped:Connect(function()
 	for i = index + 1, #dotPool do
 		dotPool[i].Visible = false
 	end
+end
+
+-- единый RenderStepped для ESP и миникарты (один цикл вместо двух)
+RunService.RenderStepped:Connect(function(dt)
+	updateESP(dt)
+	updateMinimap(dt)
 end)
 
 local minimapBlock = AddBlock("HUD", 1, "MINIMAP")
@@ -2257,6 +2329,9 @@ local minimapBlock = AddBlock("HUD", 1, "MINIMAP")
 local minimapSettings = AddToggle(minimapBlock, "Minimap", false, function(enabled)
 	minimapEnabled = enabled
 	Minimap.Visible = enabled
+	if enabled then
+		minimapScanAccum = MINIMAP_SCAN_INTERVAL -- заставим пересканировать сразу
+	end
 end, true)
 
 AddSlider(minimapSettings, "Size", 80, 260, minimapSize, "", function(value)
@@ -2266,6 +2341,17 @@ end)
 AddSlider(minimapSettings, "Range", 30, 400, minimapRange, "m", function(value)
 	minimapRange = value
 end)
+
+local keybindsBlock = AddBlock("HUD", 2, "KEYBINDS")
+
+local keybindsSettings = AddToggle(keybindsBlock, "Keybinds HUD", true, function(enabled)
+	KeybindsPanel.Visible = enabled
+end, true)
+
+AddSlider(keybindsSettings, "Keybinds size", 50, 200, 100, "%", function(value)
+	panelScale.Scale = value / 100
+end)
+
 --==================================================
 -- WATERMARK DRAG
 --==================================================
